@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cameras</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; height: 100%; background: #000;
+               font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+               color: #ddd; }
+  main { display: grid; gap: 4px; padding: 4px;
+         grid-template-columns: 1fr;
+         height: 100vh; }
+  /* Two columns only on wide landscape screens; otherwise stack vertically */
+  @media (min-width: 1400px) and (orientation: landscape) {
+    main { grid-template-columns: 1fr 1fr; }
+  }
+  .cam { position: relative; background: #000; overflow: hidden; min-height: 0; }
+  .cam video { width: 100%; height: 100%; background: #000;
+               object-fit: contain; display: block; }
+
+  /* Loading placeholder, visible until first frame plays */
+  .ph { position: absolute; inset: 0; display: flex; flex-direction: column;
+        align-items: center; justify-content: center; gap: 14px;
+        background: #0a0a0a; transition: opacity .25s ease;
+        pointer-events: none; z-index: 2; }
+  .cam.ready .ph { opacity: 0; }
+  .ph .name { font-size: 14px; letter-spacing: .04em; font-weight: 600;
+              text-transform: uppercase; color: #888; }
+  .ph .spinner { width: 28px; height: 28px; border-radius: 50%;
+                 border: 2px solid #2a2a2a; border-top-color: #888;
+                 animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* PiP button */
+  .pip { position: absolute; top: 8px; right: 8px; z-index: 3;
+         width: 36px; height: 36px; border: 0; border-radius: 8px;
+         background: rgba(20,20,20,.6); color: #fff;
+         backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+         cursor: pointer; opacity: 0; transition: opacity .2s;
+         display: flex; align-items: center; justify-content: center;
+         padding: 0; }
+  .cam.ready .pip { opacity: .65; }
+  .pip:hover, .pip:active { opacity: 1; }
+  .pip svg { width: 18px; height: 18px; fill: currentColor; }
+  @media (hover: none) { .cam.ready .pip { opacity: .85; } }
+
+  /* Whole-page error state (no streams configured / API unreachable) */
+  .empty { position: fixed; inset: 0; display: flex; align-items: center;
+           justify-content: center; color: #666; font-size: 14px;
+           text-align: center; padding: 20px; }
+</style>
+</head>
+<body>
+<main id="grid"></main>
+<script>
+  // Discover streams from go2rtc and build one tile per stream.
+  async function loadStreams() {
+    const grid = document.getElementById('grid');
+    let streams;
+    try {
+      const res = await fetch('/api/streams');
+      streams = await res.json();
+    } catch (e) {
+      grid.innerHTML = '<div class="empty">Could not reach the streaming server.<br>Check that go2rtc is running.</div>';
+      return;
+    }
+    const names = Object.keys(streams).sort();
+    if (names.length === 0) {
+      grid.innerHTML = '<div class="empty">No streams configured.<br>Add entries under <code>streams:</code> in go2rtc.yaml and restart the service.</div>';
+      return;
+    }
+    for (const name of names) {
+      grid.appendChild(buildTile(name));
+      attach(name);
+    }
+  }
+
+  function buildTile(name) {
+    const cam = document.createElement('div');
+    cam.className = 'cam';
+    cam.id = 'cam-' + name;
+    cam.innerHTML = `
+      <div class="ph"><div class="spinner"></div><div class="name">${escapeHtml(name)}</div></div>
+      <button class="pip" aria-label="Picture in picture" data-target="${escapeAttr(name)}">
+        <svg viewBox="0 0 24 24"><path d="M3 5h18v14H3V5zm2 2v10h14V7H5zm6 4h6v4h-6v-4z"/></svg>
+      </button>
+      <video id="v-${escapeAttr(name)}" autoplay muted playsinline x-webkit-airplay="allow"></video>
+    `;
+    cam.querySelector('.pip').addEventListener('click', () => togglePip(name));
+    return cam;
+  }
+
+  function attach(name) {
+    const cam = document.getElementById('cam-' + name);
+    const v   = document.getElementById('v-' + name);
+    let backoff = 1000;
+
+    function load() {
+      cam.classList.remove('ready');
+      v.src = '/api/stream.mp4?src=' + encodeURIComponent(name) + '&t=' + Date.now();
+      v.load();
+      v.play().catch(() => {});
+    }
+
+    v.addEventListener('playing', () => { cam.classList.add('ready'); backoff = 1000; });
+    v.addEventListener('waiting', () => { cam.classList.remove('ready'); });
+    v.addEventListener('error',   () => { cam.classList.remove('ready');
+                                          setTimeout(load, backoff);
+                                          backoff = Math.min(backoff * 2, 15000); });
+    v.addEventListener('ended',   () => { cam.classList.remove('ready');
+                                          setTimeout(load, backoff);
+                                          backoff = Math.min(backoff * 2, 15000); });
+    load();
+  }
+
+  async function togglePip(name) {
+    const v = document.getElementById('v-' + name);
+    // iOS Safari path
+    if (typeof v.webkitSetPresentationMode === 'function' && v.webkitSupportsPresentationMode) {
+      const mode = v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
+      try { v.webkitSetPresentationMode(mode); return; } catch (e) {}
+    }
+    // Standard Picture-in-Picture API (Chrome desktop/Android, Edge, Safari macOS)
+    try {
+      if (document.pictureInPictureElement === v) {
+        await document.exitPictureInPicture();
+      } else {
+        if (document.pictureInPictureElement) await document.exitPictureInPicture();
+        await v.requestPictureInPicture();
+      }
+    } catch (e) {
+      console.warn('PiP not available:', e);
+    }
+  }
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+  function escapeAttr(s) { return escapeHtml(s); }
+
+  loadStreams();
+</script>
+</body>
+</html>

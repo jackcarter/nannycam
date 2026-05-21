@@ -1,0 +1,30 @@
+# go2rtc configuration — copy to config/go2rtc.yaml and edit.
+#
+# Each entry under `streams:` becomes one tile in the dashboard. The tile label
+# is the stream name capitalized. Add or remove streams freely; the web UI
+# discovers them at runtime via /api/streams — no HTML changes needed.
+#
+# Source URLs can be RTSP, RTMP, HLS, ONVIF, or anything else go2rtc supports.
+# See: https://github.com/AlexxIT/go2rtc#module-streams
+
+api:
+  listen: ":80"            # Dashboard + API. Use 1984 if you don't want CAP_NET_BIND_SERVICE.
+  origin: "*"
+  static_dir: "/var/lib/go2rtc/www"
+
+webrtc:
+  listen: ":8555"
+  candidates:
+    - stun:8555
+
+rtsp:
+  listen: ":8554"
+
+log:
+  level: info
+
+streams:
+  # Replace these with your own. Names become tile labels.
+  living-room: rtsp://YOUR_NVR_OR_CAMERA/STREAM_KEY_1
+  nursery:     rtsp://YOUR_NVR_OR_CAMERA/STREAM_KEY_2
+  # garage:    rtsp://user:pass@192.168.1.50:554/Streaming/Channels/101
